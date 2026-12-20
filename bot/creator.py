@@ -22,7 +22,8 @@ async def create_account(kind,country):
         async with async_playwright() as p:
             browser=await p.chromium.launch(headless=True,args=["--no-sandbox","--disable-dev-shm-usage"])
             page=await browser.new_page()
-            await page.goto(url,timeout=60000,wait_until="domcontentloaded")
+            await page.route("**/*",lambda r: r.abort() if r.request.resource_type in ("image","media","font") or any(x in r.request.url for x in ["googlesyndication","doubleclick","google-analytics","adservice"]) else r.continue_())
+            await page.goto(url,timeout=60000,wait_until="commit")
             await page.mouse.move(200,200); await page.mouse.move(400,350,steps=20)
             await page.fill("input[name=username]",username)
             await page.keyboard.type("x"); await page.keyboard.press("Backspace")
