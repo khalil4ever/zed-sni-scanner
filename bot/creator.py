@@ -4,8 +4,8 @@ SERVERS={
  ("vmess","germany"):"https://greenssh.com/v2ray-vmess/germany/de1",
  ("vless","france"):"https://sshmax.net/v2ray-vless/france/fr1",
  ("vmess","france"):"https://sshmax.net/v2ray-vmess/france/fr1",
- ("ssh","germany"):"https://greenssh.com/ssh/germany/de1",
- ("ssh","france"):"https://sshmax.net/ssh/france/fr1",
+ ("ssh","germany"):"https://greenssh.com/ssh-websocket/germany/de1",
+ ("ssh","france"):"https://sshmax.net/ssh-websocket/france/fr1",
 }
 def gen_user():
     return "zed"+"".join(secrets.choice(string.ascii_lowercase+string.digits) for _ in range(8))
@@ -26,6 +26,8 @@ async def create_account(kind,country):
             await page.mouse.move(200,200); await page.mouse.move(400,350,steps=20)
             await page.fill("input[name=username]",username)
             await page.keyboard.type("x"); await page.keyboard.press("Backspace")
+            pw=page.locator("input[name=password]")
+            if await pw.count(): await pw.fill("zed"+username[-6:])
             # wait aiCaptcha success token
             try:
                 await page.wait_for_function("document.querySelector('input[name=\"ai-captcha-response\"]')?.value?.length>10",timeout=45000)
