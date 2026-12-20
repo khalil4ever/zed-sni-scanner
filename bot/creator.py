@@ -10,6 +10,7 @@ SERVERS={
 def gen_user():
     return "zed"+"".join(secrets.choice(string.ascii_lowercase+string.digits) for _ in range(8))
 async def create_account(kind,country):
+    print(f"CREATE start {kind} {country}",flush=True)
     url=SERVERS.get((kind,country))
     if not url: return None,"Country not available for this type yet."
     username=gen_user()
@@ -22,7 +23,9 @@ async def create_account(kind,country):
             browser=await p.chromium.launch(headless=True,args=["--no-sandbox","--disable-dev-shm-usage"])
             page=await browser.new_page()
             await page.goto(url,timeout=60000,wait_until="domcontentloaded")
+            await page.mouse.move(200,200); await page.mouse.move(400,350,steps=20)
             await page.fill("input[name=username]",username)
+            await page.keyboard.type("x"); await page.keyboard.press("Backspace")
             # wait aiCaptcha success token
             try:
                 await page.wait_for_function("document.querySelector('input[name=\"ai-captcha-response\"]')?.value?.length>10",timeout=45000)
@@ -34,9 +37,9 @@ async def create_account(kind,country):
             text=await page.inner_text("body")
             await browser.close()
     except Exception as e:
-        return None,f"Creation failed: {e}"
+        print(f"CREATE error {e}",flush=True); return None,f"Creation failed: {e}"
     if username not in text and "success" not in text.lower() and "vless://" not in text and "vmess://" not in text:
-        return None,"Site did not confirm creation (captcha/server full). Try again later."
+        print("CREATE unconfirmed",text[:500],flush=True); return None,"Site did not confirm creation (captcha/server full). Try again later."
     # extract useful lines
     lines=[l.strip() for l in text.splitlines() if l.strip()]
     keep=[l for l in lines if any(k in l.lower() for k in ["username","host","port","uuid","vless://","vmess://","expire","password","sni","path","alter"])]
