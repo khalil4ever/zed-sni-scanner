@@ -7,7 +7,10 @@ from aiogram import Router, F
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, CallbackQuery
 
-from bot.keyboards import main_menu, network_selection_keyboard
+from bot.keyboards import main_menu, network_selection_keyboard, create_type_keyboard, create_country_keyboard
+from bot.creator import create_account
+import os
+from database.database import add_pool, take_pool
 from scanner.tester import test_hostname, scan_multiport
 from database.database import (
     save_result,
@@ -526,3 +529,39 @@ async def handle_custom_hostname(message: Message):
     # SAFETY CHANGE: Split into two lines so your phone's browser doesn't cut it off!
     scan_task = run_network_scan(message, "Custom Network", hostnames)
     asyncio.create_task(scan_task)
+
+create_daily={}
+@router.callback_query(F.data=="create")
+async def create_cb(c: CallbackQuery):
+    await c.message.answer("🚀 <b>Create Server</b>\nChoose type:",reply_markup=create_type_keyboard(),parse_mode="HTML"); await c.answer()
+@router.callback_query(F.data.startswith("create_"))
+async def create_type_cb(c: CallbackQuery):
+    kind=c.data.split("_",1)[1]
+    await c.message.answer(f"Choose country for <b>{kind.upper()}</b>:",reply_markup=create_country_keyboard(kind),parse_mode="HTML"); await c.answer()
+@router.callback_query(F.data.startswith("mk_"))
+async def mk_cb(c: CallbackQuery):
+    _,kind,country=c.data.split("_",2)
+    uid=c.from_user.id; today=time.strftime("%Y-%m-%d")
+    if create_daily.get(uid)==today:
+        await c.message.answer("⏳ Limit: 1 server per day. Try tomorrow."); await c.answer(); return
+    await c.answer("Creating...")
+    msg=await c.message.answer(f"⏳ Creating your {kind.upper()} {country.title()} server... up to 1 minute.")
+    acc,err=await create_account(kind,country)
+    if acc:
+        create_daily[uid]=today
+        await msg.edit_text(f"✅ <b>Server created!</b>\nType: {kind.upper()}\nCountry: {country.title()}\nUsername: <code>{acc['username']}</code>\n\n<pre>{acc['details']}</pre>",parse_mode="HTML")
+    else:
+        pooled=take_pool(kind,country)
+        if pooled:
+            create_daily[uid]=today
+            await msg.edit_text(f"✅ <b>Server ready (pool)</b>\n<pre>{pooled['details']}</pre>",parse_mode="HTML")
+        else:
+            await msg.edit_text(f"❌ {err}\nNo pool account available. Try again later.")
+@router.message(Command("addpool"))
+async def addpool_cmd(message: Message):
+    if str(message.from_user.id)!=os.getenv("ADMIN_ID",""):
+        return
+    parts=message.text.split(maxsplit=3)
+    if len(parts)<4:
+        await message.answer("Usage: /addpool vless germany <details>"); return
+    add_pool(parts[1].lower(),parts[2].lower(),parts[3]); await message.answer("✅ Added to pool.")

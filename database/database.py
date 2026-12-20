@@ -224,3 +224,15 @@ def get_top_community_hosts(limit=5):
     rows = cursor.fetchall()
     conn.close()
     return [dict(row) for row in rows]
+
+# --- Account pool ---
+def _pool_init(conn):
+    conn.execute("CREATE TABLE IF NOT EXISTS account_pool (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, country TEXT, details TEXT, used INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+def add_pool(kind,country,details):
+    conn=sqlite3.connect(DB_PATH); _pool_init(conn)
+    conn.execute("INSERT INTO account_pool(kind,country,details) VALUES(?,?,?)",(kind,country,details)); conn.commit(); conn.close()
+def take_pool(kind,country):
+    conn=sqlite3.connect(DB_PATH); conn.row_factory=sqlite3.Row; _pool_init(conn)
+    row=conn.execute("SELECT * FROM account_pool WHERE kind=? AND country=? AND used=0 ORDER BY id LIMIT 1",(kind,country)).fetchone()
+    if row: conn.execute("UPDATE account_pool SET used=1 WHERE id=?",(row["id"],)); conn.commit()
+    conn.close(); return dict(row) if row else None

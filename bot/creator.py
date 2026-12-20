@@ -1,0 +1,43 @@
+import asyncio, re, secrets, string
+SERVERS={
+ ("vless","germany"):"https://cybertunnel.org/v2ray-vless/germany/de1",
+ ("vmess","germany"):"https://greenssh.com/v2ray-vmess/germany/de1",
+ ("vless","france"):"https://sshmax.net/v2ray-vless/france/fr1",
+ ("vmess","france"):"https://sshmax.net/v2ray-vmess/france/fr1",
+ ("ssh","germany"):"https://greenssh.com/ssh/germany/de1",
+ ("ssh","france"):"https://sshmax.net/ssh/france/fr1",
+}
+def gen_user():
+    return "zed"+"".join(secrets.choice(string.ascii_lowercase+string.digits) for _ in range(8))
+async def create_account(kind,country):
+    url=SERVERS.get((kind,country))
+    if not url: return None,"Country not available for this type yet."
+    username=gen_user()
+    try:
+        from playwright.async_api import async_playwright
+    except Exception as e:
+        return None,f"Browser engine missing: {e}"
+    try:
+        async with async_playwright() as p:
+            browser=await p.chromium.launch(headless=True,args=["--no-sandbox","--disable-dev-shm-usage"])
+            page=await browser.new_page()
+            await page.goto(url,timeout=60000,wait_until="domcontentloaded")
+            await page.fill("input[name=username]",username)
+            # wait aiCaptcha success token
+            try:
+                await page.wait_for_function("document.querySelector('input[name=\"ai-captcha-response\"]')?.value?.length>10",timeout=45000)
+            except Exception:
+                pass
+            await page.click("input[name=submit], button[type=submit], input[type=submit]")
+            await page.wait_for_load_state("domcontentloaded",timeout=60000)
+            await asyncio.sleep(3)
+            text=await page.inner_text("body")
+            await browser.close()
+    except Exception as e:
+        return None,f"Creation failed: {e}"
+    if username not in text and "success" not in text.lower() and "vless://" not in text and "vmess://" not in text:
+        return None,"Site did not confirm creation (captcha/server full). Try again later."
+    # extract useful lines
+    lines=[l.strip() for l in text.splitlines() if l.strip()]
+    keep=[l for l in lines if any(k in l.lower() for k in ["username","host","port","uuid","vless://","vmess://","expire","password","sni","path","alter"])]
+    return {"kind":kind,"country":country,"username":username,"details":"\n".join(keep[:25]) or text[:1500]},None
