@@ -29,6 +29,7 @@ RATE_WINDOW = 60
 user_tests = defaultdict(list)
 user_custom_scan = {}
 pending_sni = {}
+create_daily = {}
 
 NETWORK_HOSTNAMES = {
     "mtn": ["mtnid.mtn.zm", "imbankgroup.com", "m.drct.me"],
@@ -509,7 +510,7 @@ async def scan_custom_prompt(callback: CallbackQuery):
     )
     user_custom_scan[callback.from_user.id] = True
 
-@router.message(F.text)
+@router.message(F.text & ~F.text.startswith("/"))
 async def handle_custom_hostname(message: Message):
     user_id = message.from_user.id
     if user_id in pending_sni:
@@ -531,7 +532,7 @@ async def handle_custom_hostname(message: Message):
 
     # SAFETY CHANGE: Split into two lines so your phone's browser doesn't cut it off!
     scan_task = run_network_scan(message, "Custom Network", hostnames)
-    asyncio.create_create_daily={}
+    asyncio.create_task(scan_task)
 
 def inject_sni(details, kind, sni):
     """Compile user's own SNI/bug host into delivered config. Bot never supplies one."""
@@ -608,7 +609,7 @@ async def sni_skip_cb(c: CallbackQuery):
 @router.message(Command("addpool"))
 async def addpool_cmd(message: Message):
     if str(message.from_user.id)!=os.getenv("ADMIN_ID",""):
-        return
+        await message.answer(f"⛔ Not admin. Your Telegram ID: {message.from_user.id}"); return
     parts=message.text.split(maxsplit=3)
     if len(parts)<4:
         await message.answer("Usage: /addpool vless germany <details>"); return
@@ -616,5 +617,5 @@ async def addpool_cmd(message: Message):
 @router.message(Command("poolstatus"))
 async def poolstatus_cmd(message: Message):
     if str(message.from_user.id)!=os.getenv("ADMIN_ID",""):
-        return
+        await message.answer(f"⛔ Not admin. Your Telegram ID: {message.from_user.id}"); return
     await message.answer(f"📦 Pool: {pool_status()}")
