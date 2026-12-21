@@ -232,7 +232,21 @@ def add_pool(kind,country,details):
     conn=sqlite3.connect(DB_PATH); _pool_init(conn)
     conn.execute("INSERT INTO account_pool(kind,country,details) VALUES(?,?,?)",(kind,country,details)); conn.commit(); conn.close()
 def take_pool(kind,country):
+    cleanup_pool()
     conn=sqlite3.connect(DB_PATH); conn.row_factory=sqlite3.Row; _pool_init(conn)
     row=conn.execute("SELECT * FROM account_pool WHERE kind=? AND country=? AND used=0 ORDER BY id LIMIT 1",(kind,country)).fetchone()
     if row: conn.execute("UPDATE account_pool SET used=1 WHERE id=?",(row["id"],)); conn.commit()
     conn.close(); return dict(row) if row else None
+
+def cleanup_pool():
+    conn=sqlite3.connect(DB_PATH); _pool_init(conn)
+    cur=conn.execute("DELETE FROM account_pool WHERE used=0 AND created_at < datetime('now','-6 days')")
+    conn.commit(); n=cur.rowcount; conn.close(); return n
+def pool_status():
+    cleanup_pool()
+    conn=sqlite3.connect(DB_PATH); _pool_init(conn)
+    rows=conn.execute("SELECT kind,country,COUNT(*) FROM account_pool WHERE used=0 GROUP BY kind,country").fetchall()
+    conn.close()
+    counts={f"{k}/{c}":n for k,c,n in rows}
+    total=sum(counts.values())
+    return {"counts":counts,"total":total,"low_stock":total<5,"empty":total==0}

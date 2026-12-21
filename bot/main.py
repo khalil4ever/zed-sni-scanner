@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 from bot.handlers import router
 from bot.monitor import monitor_hosts
-from database.database import init_db
+from database.database import init_db, pool_status
 
 
 async def start_health_server() -> web.AppRunner:
@@ -19,6 +19,9 @@ async def start_health_server() -> web.AppRunner:
 
     app.router.add_get("/", health)
     app.router.add_get("/health", health)
+    async def pool(request):
+        return web.json_response(pool_status())
+    app.router.add_get("/pool-status", pool)
 
     port = int(os.getenv("PORT", "8080"))
     runner = web.AppRunner(app)

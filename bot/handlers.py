@@ -8,9 +8,8 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, CallbackQuery
 
 from bot.keyboards import main_menu, network_selection_keyboard, create_type_keyboard, create_country_keyboard
-from bot.creator import create_account
 import os
-from database.database import add_pool, take_pool
+from database.database import add_pool, take_pool, pool_status
 from scanner.tester import test_hostname, scan_multiport
 from database.database import (
     save_result,
@@ -29,6 +28,7 @@ RATE_LIMIT = 5
 RATE_WINDOW = 60
 user_tests = defaultdict(list)
 user_custom_scan = {}
+pending_sni = {}
 
 NETWORK_HOSTNAMES = {
     "mtn": ["mtnid.mtn.zm", "imbankgroup.com", "m.drct.me"],
@@ -512,6 +512,9 @@ async def scan_custom_prompt(callback: CallbackQuery):
 @router.message(F.text)
 async def handle_custom_hostname(message: Message):
     user_id = message.from_user.id
+    if user_id in pending_sni:
+        await deliver_server(message, message.text.strip())
+        return
     if user_id not in user_custom_scan:
         return
 
@@ -528,9 +531,49 @@ async def handle_custom_hostname(message: Message):
 
     # SAFETY CHANGE: Split into two lines so your phone's browser doesn't cut it off!
     scan_task = run_network_scan(message, "Custom Network", hostnames)
-    asyncio.create_task(scan_task)
+    asyncio.create_create_daily={}
 
-create_daily={}
+def inject_sni(details, kind, sni):
+    """Compile user's own SNI/bug host into delivered config. Bot never supplies one."""
+    if not sni:
+        return details
+    import base64, json as _json
+    out=details
+    if kind=="vless":
+        def fix(m):
+            url=m.group(0)
+            for param in ("sni","host"):
+                if re.search(rf"[?&]{param}=",url):
+                    url=re.sub(rf"([?&]{param}=)[^&\s]*",rf"\g<1>{sni}",url)
+                else:
+                    url+=("&" if "?" in url else "?")+f"{param}={sni}"
+            return url
+        out=re.sub(r"vless://[^\s]+",fix,out)
+    elif kind=="vmess":
+        def fix(m):
+            try:
+                data=_json.loads(base64.b64decode(m.group(1)+"==").decode())
+                data["sni"]=sni; data["host"]=sni
+                return "vmess://"+base64.b64encode(_json.dumps(data).encode()).decode()
+            except Exception:
+                return m.group(0)
+        out=re.sub(r"vmess://([A-Za-z0-9+/=]+)",fix,out)
+    return out+f"\nSNI / Bug Host: {sni}"
+
+async def deliver_server(message, sni):
+    uid=message.from_user.id
+    kind,country=pending_sni.pop(uid)
+    if sni and not re.fullmatch(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}",sni):
+        await message.answer("❌ That doesn't look like a valid SNI host. Start again with Create Server."); return
+    pooled=take_pool(kind,country)
+    if not pooled:
+        st=pool_status(); print(f"POOL EMPTY request {kind}/{country} status={st}")
+        await message.answer(f"📭 <b>Out of stock</b>\nNo {kind.upper()} {country.title()} servers left right now. New batch is being prepared — check back soon. Your daily limit was not used.",parse_mode="HTML"); return
+    create_daily[uid]=time.strftime("%Y-%m-%d")
+    details=inject_sni(pooled['details'],kind,sni or None)
+    import html as _h
+    await message.answer(f"✅ <b>Server ready!</b>\nType: {kind.upper()} · {country.title()}\nValid ~7 days from creation.\n\n<pre>{_h.escape(details)}</pre>",parse_mode="HTML")
+
 @router.callback_query(F.data=="create")
 async def create_cb(c: CallbackQuery):
     await c.message.answer("🚀 <b>Create Server</b>\nChoose type:",reply_markup=create_type_keyboard(),parse_mode="HTML"); await c.answer()
@@ -544,19 +587,24 @@ async def mk_cb(c: CallbackQuery):
     uid=c.from_user.id; today=time.strftime("%Y-%m-%d")
     if create_daily.get(uid)==today:
         await c.message.answer("⏳ Limit: 1 server per day. Try tomorrow."); await c.answer(); return
-    await c.answer("Creating...")
-    msg=await c.message.answer(f"⏳ Creating your {kind.upper()} {country.title()} server... up to 1 minute.")
-    acc,err=await create_account(kind,country)
-    if acc:
-        create_daily[uid]=today
-        await msg.edit_text(f"✅ <b>Server created!</b>\nType: {kind.upper()}\nCountry: {country.title()}\nUsername: <code>{acc['username']}</code>\n\n<pre>{acc['details']}</pre>",parse_mode="HTML")
-    else:
-        pooled=take_pool(kind,country)
-        if pooled:
-            create_daily[uid]=today
-            await msg.edit_text(f"✅ <b>Server ready (pool)</b>\n<pre>{pooled['details']}</pre>",parse_mode="HTML")
-        else:
-            await msg.edit_text(f"❌ {err}\nNo pool account available. Try again later.")
+    pending_sni[uid]=(kind,country)
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⏭️ Skip — no SNI",callback_data="sni_skip")]])
+    await c.message.answer(f"🔧 <b>{kind.upper()} {country.title()}</b>\n\nSend your own <b>SNI / bug host</b> and I'll compile it into your config.\nOr tap Skip to get the server as-is.",reply_markup=kb,parse_mode="HTML")
+    await c.answer()
+@router.callback_query(F.data=="sni_skip")
+async def sni_skip_cb(c: CallbackQuery):
+    if c.from_user.id not in pending_sni:
+        await c.answer("Start again with Create Server."); return
+    await c.answer()
+    uid=c.from_user.id; kind,country=pending_sni.pop(uid)
+    pooled=take_pool(kind,country)
+    if not pooled:
+        print(f"POOL EMPTY request {kind}/{country} status={pool_status()}")
+        await c.message.answer(f"📭 <b>Out of stock</b>\nNo {kind.upper()} {country.title()} servers left right now. New batch is being prepared — check back soon. Your daily limit was not used.",parse_mode="HTML"); return
+    create_daily[uid]=time.strftime("%Y-%m-%d")
+    import html as _h
+    await c.message.answer(f"✅ <b>Server ready!</b>\nType: {kind.upper()} · {country.title()}\nValid ~7 days from creation.\n\n<pre>{_h.escape(pooled['details'])}</pre>",parse_mode="HTML")
 @router.message(Command("addpool"))
 async def addpool_cmd(message: Message):
     if str(message.from_user.id)!=os.getenv("ADMIN_ID",""):
@@ -564,4 +612,9 @@ async def addpool_cmd(message: Message):
     parts=message.text.split(maxsplit=3)
     if len(parts)<4:
         await message.answer("Usage: /addpool vless germany <details>"); return
-    add_pool(parts[1].lower(),parts[2].lower(),parts[3]); await message.answer("✅ Added to pool.")
+    add_pool(parts[1].lower(),parts[2].lower(),parts[3]); await message.answer(f"✅ Added to pool. Status: {pool_status()}")
+@router.message(Command("poolstatus"))
+async def poolstatus_cmd(message: Message):
+    if str(message.from_user.id)!=os.getenv("ADMIN_ID",""):
+        return
+    await message.answer(f"📦 Pool: {pool_status()}")
