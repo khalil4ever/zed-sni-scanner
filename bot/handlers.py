@@ -9,7 +9,7 @@ from aiogram.types import Message, CallbackQuery
 
 from bot.keyboards import main_menu, network_selection_keyboard, create_type_keyboard, create_country_keyboard
 import os
-from database.database import add_pool, take_pool, pool_status
+from database.database import add_pool, daily_mark, daily_used, take_pool, pool_status
 from scanner.tester import test_hostname, scan_multiport
 from database.database import (
     save_result,
@@ -570,7 +570,7 @@ async def deliver_server(message, sni):
     if not pooled:
         st=pool_status(); print(f"POOL EMPTY request {kind}/{country} status={st}")
         await message.answer(f"📭 <b>Out of stock</b>\nNo {kind.upper()} {country.title()} servers left right now. New batch is being prepared — check back soon. Your daily limit was not used.",parse_mode="HTML"); return
-    create_daily[uid]=time.strftime("%Y-%m-%d")
+    daily_mark(uid,time.strftime("%Y-%m-%d"))
     details=inject_sni(pooled['details'],kind,sni or None)
     import html as _h
     await message.answer(f"✅ <b>Server ready!</b>\nType: {kind.upper()} · {country.title()}\nValid ~7 days from creation.\n\n<pre>{_h.escape(details)}</pre>",parse_mode="HTML")
@@ -586,7 +586,7 @@ async def create_type_cb(c: CallbackQuery):
 async def mk_cb(c: CallbackQuery):
     _,kind,country=c.data.split("_",2)
     uid=c.from_user.id; today=time.strftime("%Y-%m-%d")
-    if create_daily.get(uid)==today:
+    if daily_used(uid,today):
         await c.message.answer("⏳ Limit: 1 server per day. Try tomorrow."); await c.answer(); return
     pending_sni[uid]=(kind,country)
     from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -603,7 +603,7 @@ async def sni_skip_cb(c: CallbackQuery):
     if not pooled:
         print(f"POOL EMPTY request {kind}/{country} status={pool_status()}")
         await c.message.answer(f"📭 <b>Out of stock</b>\nNo {kind.upper()} {country.title()} servers left right now. New batch is being prepared — check back soon. Your daily limit was not used.",parse_mode="HTML"); return
-    create_daily[uid]=time.strftime("%Y-%m-%d")
+    daily_mark(uid,time.strftime("%Y-%m-%d"))
     import html as _h
     await c.message.answer(f"✅ <b>Server ready!</b>\nType: {kind.upper()} · {country.title()}\nValid ~7 days from creation.\n\n<pre>{_h.escape(pooled['details'])}</pre>",parse_mode="HTML")
 @router.message(Command("addpool"))

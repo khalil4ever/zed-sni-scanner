@@ -250,3 +250,16 @@ def pool_status():
     counts={f"{k}/{c}":n for k,c,n in rows}
     total=sum(counts.values())
     return {"counts":counts,"total":total,"low_stock":total<5,"empty":total==0}
+
+
+def daily_used(uid, day):
+    conn=sqlite3.connect(DB_PATH); c=conn.cursor()
+    c.execute("CREATE TABLE IF NOT EXISTS daily_claims (uid INTEGER, day TEXT, PRIMARY KEY(uid,day))")
+    c.execute("SELECT 1 FROM daily_claims WHERE uid=? AND day=?", (uid,day))
+    r=c.fetchone(); conn.commit(); conn.close(); return bool(r)
+
+def daily_mark(uid, day):
+    conn=sqlite3.connect(DB_PATH); c=conn.cursor()
+    c.execute("CREATE TABLE IF NOT EXISTS daily_claims (uid INTEGER, day TEXT, PRIMARY KEY(uid,day))")
+    c.execute("INSERT OR IGNORE INTO daily_claims VALUES (?,?)", (uid,day))
+    conn.commit(); conn.close()
