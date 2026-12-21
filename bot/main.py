@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 from bot.handlers import router
 from bot.monitor import monitor_hosts
-from database.database import init_db, pool_status
+from database.database import add_pool, init_db, pool_status
 
 WEBHOOK_PATH = "/telegram-webhook"
 
@@ -57,6 +57,21 @@ async def start_health_server(
         return web.json_response(pool_status())
 
     app.router.add_get("/pool-status", pool)
+
+    async def pool_add(request):
+        secret = os.getenv("POOL_ADD_SECRET", "")
+        if not secret or request.headers.get("X-Pool-Secret", "") != secret:
+            return web.json_response({"error": "unauthorized"}, status=401)
+        try:
+            data = await request.json()
+            items = data["items"]
+            for it in items:
+                add_pool(it["kind"].lower(), it["country"].lower(), it["details"])
+        except Exception as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        return web.json_response(pool_status())
+
+    app.router.add_post("/pool-add", pool_add)
 
     if bot is not None and dp is not None:
         handler = SimpleRequestHandler(
