@@ -614,6 +614,9 @@ async def addpool_cmd(message: Message):
     if len(parts)<4:
         await message.answer("Usage: /addpool vless germany <details>"); return
     add_pool(parts[1].lower(),parts[2].lower(),parts[3]); await message.answer(f"✅ Added to pool. Status: {pool_status()}")
+    from collections import Counter as _Counter
+    from bot.announce import announce_new_servers
+    asyncio.create_task(announce_new_servers(message.bot,_Counter({(parts[1].lower(),parts[2].lower()):1})))
 @router.message(Command("poolstatus"))
 async def poolstatus_cmd(message: Message):
     if str(message.from_user.id)!=os.getenv("ADMIN_ID",""):

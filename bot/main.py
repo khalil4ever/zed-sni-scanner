@@ -1,12 +1,14 @@
 import asyncio
 import hashlib
 import os
+from collections import Counter
 
 from aiohttp import web
 from aiogram import Bot, Dispatcher
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from dotenv import load_dotenv
 
+from bot.announce import announce_current_pool, announce_new_servers
 from bot.handlers import router
 from bot.monitor import monitor_hosts
 from database.database import add_pool, init_db, pool_status
@@ -65,13 +67,34 @@ async def start_health_server(
         try:
             data = await request.json()
             items = data["items"]
+            added = Counter()
             for it in items:
-                add_pool(it["kind"].lower(), it["country"].lower(), it["details"])
+                kind = it["kind"].lower()
+                country = it["country"].lower()
+                add_pool(kind, country, it["details"])
+                added[(kind, country)] += 1
         except Exception as exc:
             return web.json_response({"error": str(exc)}, status=400)
-        return web.json_response(pool_status())
+        status = pool_status()
+        if added and bot is not None:
+            # Announce in the group; failure must not fail the refill.
+            asyncio.create_task(announce_new_servers(bot, added))
+        return web.json_response(status)
 
     app.router.add_post("/pool-add", pool_add)
+
+    async def pool_announce(request):
+        """Secured: post current pool counts to the group (test/manual)."""
+        secret = os.getenv("POOL_ADD_SECRET", "")
+        if not secret or request.headers.get("X-Pool-Secret", "") != secret:
+            return web.json_response({"error": "unauthorized"}, status=401)
+        sent = await announce_current_pool(bot)
+        return web.json_response(
+            {"announced": sent, **pool_status()},
+            status=200 if sent else 502,
+        )
+
+    app.router.add_post("/pool-announce", pool_announce)
 
     if bot is not None and dp is not None:
         handler = SimpleRequestHandler(
@@ -137,7 +160,7 @@ async def main():
 
     # Start HTTP endpoint for cloud platforms (health + pool + webhook).
     health_runner = await start_health_server(
-        bot=bot if url else None,
+        bot=bot,
         dp=dp if url else None,
         secret=secret,
     )
